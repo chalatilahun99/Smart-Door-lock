@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Door Lock: live simulation</title>
+<style>
+:root{color-scheme:light;--bg:#e8edf2;--panel:#fff;--ink:#17242f;--line:#b9c5d0;--lcd:#1d4ed8;--lcdink:#eaf2ff}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111a23;--panel:#1b2733;--ink:#e8eef4;--line:#3b4d5e}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:20px}
+h1{margin:0 0 4px;font-size:1.6rem}
+.grid{display:flex;flex-wrap:wrap;gap:16px;margin-top:16px}
+section{flex:1 1 280px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+#lcd{background:var(--lcd);color:var(--lcdink);font:1.25rem/1.6 monospace;padding:10px;border-radius:6px;white-space:pre;overflow:hidden;min-height:3.2em}
+.leds{display:flex;gap:16px;margin:10px 0}
+.led{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--line);margin-right:6px}
+.on.r{background:#dc2626}.on.g{background:#16a34a}
+.pad{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button{font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer}
+button:active{transform:translateY(1px)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.alarm{border-color:#dc2626;box-shadow:0 0 0 3px #dc2626}
+ul{margin:0;padding-left:18px;max-height:180px;overflow:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>Smart Door Lock</h1>
+<div>A simulation of the Arduino code, not the real hardware. Tap your card, type <b>1234</b>, press <b>#</b>. Admin menu is not included.</div>
+<div class="grid">
+<section id="box">
+  <div id="lcd"></div>
+  <div class="leds"><span><i class="led r" id="red"></i>Locked</span><span><i class="led g" id="green"></i>Unlocked</span></div>
+  <div class="pad" id="pad"></div>
+  <div class="row">
+    <button id="good">Tap my card</button>
+    <button id="bad">Tap unknown card</button>
+    <button id="exit">Exit button</button>
+    <button id="door">Open door</button>
+    <button id="sound">Sound: off</button>
+  </div>
+</section>
+<section><b>Phone alerts</b><ul id="phone"></ul><br><b>Event log</b><ul id="log"></ul></section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let state='IDLE',input='',fails=0,level=0,open=false,alarm=false,since=0,closedAt=0,until=0,audio=null;
+const start=Date.now(),secs=()=>Math.floor((Date.now()-start)/1000);
+function show(a,b=''){$('lcd').textContent=a+'\n'+b}
+function add(id,text){const li=document.createElement('li');li.textContent=secs()+' s: '+text;$(id).prepend(li)}
+function beep(f,ms){if(!audio)return;const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=f;g.gain.value=.05;o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+ms/1000)}
+function lock(locked){$('red').classList.toggle('on',locked);$('green').classList.toggle('on',!locked)}
+function go(s){state=s;since=Date.now();input='';if(s==='IDLE')show('LOCKED','Show your card');if(s==='PIN')show('Enter PIN then #')}
+function unlock(why){fails=level=0;alarm=false;lock(false);state='OPEN';since=closedAt=Date.now();show('WELCOME','Door unlocked');beep(1500,150);add('log',why)}
+function deny(){add('log','Access denied');beep(300,500);
+  if(++fails<3){show('ACCESS DENIED');state='WAIT';setTimeout(()=>{if(state==='WAIT')go('IDLE')},800);return}
+  fails=0;level=Math.min(level+1,4);state='BLOCKED';until=Date.now()+30000*2**(level-1);
+  add('log','Lockout started');add('phone','Three failed attempts at the door.')}
+function key(k){if(state!=='PIN')return;beep(1000,30);since=Date.now();
+  if(k==='*')go('IDLE');
+  else if(k==='#'){input==='1234'?unlock('Card and PIN accepted'):deny()}
+  else if(/\d/.test(k)&&input.length<8){input+=k;show('Enter PIN then #','*'.repeat(input.length))}}
+for(const k of '123A456B789C*0#D'){const b=document.createElement('button');b.textContent=k;b.onclick=()=>key(k);$('pad').append(b)}
+$('good').onclick=()=>{if(state==='IDLE')go('PIN')};
+$('bad').onclick=()=>{if(state==='IDLE')deny()};
+$('exit').onclick=()=>{if(state!=='OPEN')unlock('Exit button (inside)')};
+$('door').onclick=()=>{open=!open;$('door').textContent=open?'Close door':'Open door';
+  if(state!=='OPEN'&&open&&!alarm){alarm=true;add('log','ALARM: door forced open');add('phone','Door was forced open!')}};
+$('sound').onclick=()=>{audio=audio?null:new AudioContext();$('sound').textContent='Sound: '+(audio?'on':'off')};
+setInterval(()=>{const now=Date.now();
+  if(state==='OPEN'){if(open){closedAt=now;if(now-since>20000)beep(1800,100)}else if(now-closedAt>5000){lock(true);add('log','Door locked');go('IDLE')}}
+  if(state==='BLOCKED'){if(now>=until)go('IDLE');else show('Too many tries','Wait '+Math.ceil((until-now)/1000)+' s')}
+  if(state==='PIN'&&now-since>15000)go('IDLE');
+  $('box').classList.toggle('alarm',alarm);if(alarm)beep(now%600<300?2000:900,200)},300);
+lock(true);go('IDLE');add('log','System ready');
+</script>
+</body>
+</html>
